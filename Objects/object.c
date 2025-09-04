@@ -419,6 +419,21 @@ _Py_DecRefSharedIsDead(PyObject *o, const char *filename, int lineno)
 void
 _Py_DecRefSharedDebug(PyObject *o, const char *filename, int lineno)
 {
+    PyThreadState *tstate = PyThreadState_GET();
+    _Py_hashtable_t *thread_shared_objects_ht = tstate->thread_shared_objects;
+    _Py_hashtable_entry_t *shared_object_count = _Py_hashtable_get_entry(thread_shared_objects_ht, o);
+    if (shared_object_count) {
+        uintptr_t count = (uintptr_t)shared_object_count->value;
+        if (count <= 0) {
+            fprintf(stderr, "Reference counting error: object %p of type %s has negative shared refcount %ld\n", o, Py_TYPE(o)->tp_name, count);
+            Py_FatalError("Bad path");
+        } else if (count == 1) {
+            (void)_Py_hashtable_steal(thread_shared_objects_ht, o);
+        } else {
+            shared_object_count->value = (void *)(count - 1);
+        }
+    }
+
     if (_Py_DecRefSharedIsDead(o, filename, lineno)) {
         _Py_Dealloc(o);
     }

@@ -4,6 +4,7 @@
 extern "C" {
 #endif
 
+#include "pycore_hashtable.h"
 
 /*
 Immortalization:
@@ -274,6 +275,16 @@ static inline Py_ALWAYS_INLINE void Py_INCREF(PyObject *op)
         _Py_atomic_store_uint32_relaxed(&op->ob_ref_local, new_local);
     }
     else {
+        PyThreadState *tstate = PyThreadState_GET();
+
+        _Py_hashtable_t *thread_shared_objects_ht = tstate->thread_shared_objects;
+        _Py_hashtable_entry_t *shared_object_count = _Py_hashtable_get_entry(thread_shared_objects_ht, op);
+        if (shared_object_count) {
+            shared_object_count->value = (void *)((uintptr_t)shared_object_count->value + 1);
+        } else {
+            _Py_hashtable_set(thread_shared_objects_ht, op, (void *)1);
+        }
+
         _Py_atomic_add_ssize(&op->ob_ref_shared, (1 << _Py_REF_SHARED_SHIFT));
     }
 #elif SIZEOF_VOID_P > 4

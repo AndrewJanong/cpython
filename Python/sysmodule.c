@@ -2573,6 +2573,110 @@ sys__dump_tracelets_impl(PyObject *module, PyObject *outpath)
     Py_RETURN_NONE;
 }
 
+static int
+report_shared(_Py_hashtable_t *ht, const void *key, const void *value, void *shared)
+{
+    assert(PyList_CheckExact(shared));
+    if (value == NULL) {
+        return 0;
+    }
+    PyObject *ll = PyLong_FromVoidPtr((void *)value);
+    if (ll == NULL) {
+        return -1;
+    }
+    PyObject *pair = PyTuple_Pack(2, key, ll);
+    if (pair == NULL) {
+        return -1;
+    }
+    return PyList_Append((PyObject *)shared, pair);
+}
+
+static PyObject *
+get_thread_shared(PyThreadState *tstate)
+{
+    PyObject *shared = PyList_New(0);
+    if (shared == NULL) {
+        return NULL;
+    }
+    if (tstate && tstate->thread_shared_objects) {
+        if (_Py_hashtable_foreach(tstate->thread_shared_objects,
+                                  report_shared, shared) < 0)
+        {
+            return NULL;
+        }
+    }
+    return shared;
+}
+
+/*[clinic input]
+sys._get_current_thread_shared
+Get all the current thread's objects that are shared across threads.
+[clinic start generated code]*/
+
+static PyObject *
+sys__get_current_thread_shared_impl(PyObject *module)
+/*[clinic end generated code: output=ce96a7ecc6d55b83 input=066c628f968d69a1]*/
+{
+    _PyEval_StopTheWorldAll(&_PyRuntime);
+    PyThreadState *tstate = PyThreadState_GET();
+    PyObject *res = get_thread_shared(tstate);
+    _PyEval_StartTheWorldAll(&_PyRuntime);
+
+    return res;
+}
+
+/*[clinic input]
+sys._get_all_thread_shared
+Return per-thread shared-object pairs for all threads in the current interpreter.
+[clinic start generated code]*/
+
+static PyObject *
+sys__get_all_thread_shared_impl(PyObject *module)
+/*[clinic end generated code: output=c7bcaf9e511ec5fb input=f45e86c7c6406e34]*/
+{
+    _PyEval_StopTheWorldAll(&_PyRuntime);
+
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    PyObject *out = PyList_New(0);
+    if (out == NULL) {
+        _PyEval_StartTheWorldAll(&_PyRuntime);
+        return NULL;
+    }
+
+    for (PyThreadState *t = PyInterpreterState_ThreadHead(interp); t != NULL; t = PyThreadState_Next(t))
+    {
+        PyObject *pairs = get_thread_shared(t);
+        if (pairs == NULL) {
+            _PyEval_StartTheWorldAll(&_PyRuntime);
+            return NULL;
+        }
+
+        // unsigned long long tid =
+        //     t->native_thread_id != 0
+        //         ? (unsigned long long)t->native_thread_id   // OS TID when available
+        //         : (unsigned long long)t->thread_id;         // CPython's thread ident
+
+        unsigned long long tid = (unsigned long long)t->thread_id;
+
+        PyObject *entry = Py_BuildValue("{s:K,s:O}",
+                                        "thread_id", tid,
+                                        "pairs", pairs);
+
+        if (entry == NULL) {
+            _PyEval_StartTheWorldAll(&_PyRuntime);
+            return NULL;
+        }
+        if (PyList_Append(out, entry) < 0) {
+            _PyEval_StartTheWorldAll(&_PyRuntime);
+            return NULL;
+        }
+    }
+
+    _PyEval_StartTheWorldAll(&_PyRuntime);
+
+    return out;
+}
+
 
 /*[clinic input]
 sys._getframemodulename
@@ -2880,6 +2984,8 @@ static PyMethodDef sys_methods[] = {
     SYS__CLEAR_TYPE_DESCRIPTORS_METHODDEF
     SYS__IS_GIL_ENABLED_METHODDEF
     SYS__DUMP_TRACELETS_METHODDEF
+    SYS__GET_CURRENT_THREAD_SHARED_METHODDEF
+    SYS__GET_ALL_THREAD_SHARED_METHODDEF
     {NULL, NULL}  // sentinel
 };
 
